@@ -1,0 +1,151 @@
+lstk start
+
+export AWS_REGION=us-east-1
+export AWS_ACCESS_KEY_ID=test
+export AWS_SECRET_ACCESS_KEY=test
+
+aws s3api create-bucket \
+  --bucket coupons \
+  --acl private \
+  --endpoint-url http://localhost:4566 \
+  --region us-east-1
+
+aws s3api put-public-access-block \
+  --bucket coupons \
+  --public-access-block-configuration BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true \
+  --endpoint-url http://localhost:4566 \
+  --region us-east-1
+
+# Deny object and bucket deletion unless the request was authenticated with MFA.
+aws s3api put-bucket-policy \
+  --bucket coupons \
+  --policy file://Part4/part4_bucket_policy.json \
+  --endpoint-url http://localhost:4566 \
+  --region us-east-1
+
+# The presigned URL is signed with the Lambda role's credentials, so the role
+# needs s3:PutObject on coupons/coupon.json.
+aws iam put-role-policy \
+  --role-name coupons_lambda_role \
+  --policy-name coupons_s3_upload \
+  --policy-document file://Part4/part4_s3_upload_policy.json \
+  --endpoint-url http://localhost:4566 \
+  --region us-east-1
+
+# Package the Lambda handler in the archive root.
+rm -f Part4/coupons_import_presigned_url.zip
+zip -j Part4/coupons_import_presigned_url.zip Part4/coupons_import_presigned_url.py
+
+aws lambda create-function \
+  --function-name coupons_import_presigned_url \
+  --runtime python3.12 \
+  --handler coupons_import_presigned_url.lambda_handler \
+  --role arn:aws:iam::000000000000:role/coupons_lambda_role \
+  --zip-file fileb://Part4/coupons_import_presigned_url.zip \
+  --environment 'Variables={S3_BUCKET=coupons,S3_ENDPOINT_URL=http://localhost.localstack.cloud:4566,PRESIGNED_URL_EXPIRATION_SECONDS=300}' \
+  --endpoint-url http://localhost:4566 \
+  --region us-east-1
+
+aws lambda wait function-active-v2 \
+  --function-name coupons_import_presigned_url \
+  --endpoint-url http://localhost:4566 \
+  --region us-east-1
+
+# Directly invoke the Lambda to verify the JSON response.
+aws lambda invoke \
+  --function-name coupons_import_presigned_url \
+  --payload '{}' \
+  --cli-binary-format raw-in-base64-out \
+  Part4/part4_presigned_url_response.json \
+  --endpoint-url http://localhost:4566 \
+  --region us-east-1
+
+# Find the coupons_api that has the /coupons resource (Part 1 also made a
+# coupons_api, and an API_ID left over from an old session may be stale).
+API_IDS=$(aws apigateway get-rest-apis --query "items[?name=='coupons_api'].id" --output text --endpoint-url http://localhost:4566 --region us-east-1)
+for CANDIDATE_ID in $API_IDS; do
+  COUPONS_PATH=$(aws apigateway get-resources --rest-api-id "$CANDIDATE_ID" --query "items[?path=='/coupons'].path | [0]" --output text --endpoint-url http://localhost:4566 --region us-east-1)
+  if [ "$COUPONS_PATH" = "/coupons" ]; then API_ID=$CANDIDATE_ID; fi
+done
+echo "Using coupons_api: $API_ID"
+
+COUPONS_RESOURCE_ID=$(aws apigateway get-resources \
+  --rest-api-id "$API_ID" \
+  --query "items[?path=='/coupons'].id | [0]" \
+  --output text \
+  --endpoint-url http://localhost:4566 \
+  --region us-east-1)
+
+IMPORT_RESOURCE_ID=$(aws apigateway create-resource \
+  --rest-api-id "$API_ID" \
+  --parent-id "$COUPONS_RESOURCE_ID" \
+  --path-part import_presigned_url \
+  --query id \
+  --output text \
+  --endpoint-url http://localhost:4566 \
+  --region us-east-1)
+
+aws apigateway put-method \
+  --rest-api-id "$API_ID" \
+  --resource-id "$IMPORT_RESOURCE_ID" \
+  --http-method GET \
+  --authorization-type NONE \
+  --endpoint-url http://localhost:4566 \
+  --region us-east-1
+
+aws apigateway put-integration \
+  --rest-api-id "$API_ID" \
+  --resource-id "$IMPORT_RESOURCE_ID" \
+  --http-method GET \
+  --type AWS_PROXY \
+  --integration-http-method POST \
+  --uri arn:aws:apigateway:us-east-1:lambda:path/2015-03-31/functions/arn:aws:lambda:us-east-1:000000000000:function:coupons_import_presigned_url/invocations \
+  --endpoint-url http://localhost:4566 \
+  --region us-east-1
+
+aws lambda add-permission \
+  --function-name coupons_import_presigned_url \
+  --statement-id apigateway-coupons-import-presigned-url \
+  --action lambda:InvokeFunction \
+  --principal apigateway.amazonaws.com \
+  --source-arn "arn:aws:execute-api:us-east-1:000000000000:${API_ID}/*/GET/coupons/import_presigned_url" \
+  --endpoint-url http://localhost:4566 \
+  --region us-east-1
+
+aws apigateway create-deployment \
+  --rest-api-id "$API_ID" \
+  --stage-name local \
+  --endpoint-url http://localhost:4566 \
+  --region us-east-1
+
+# Client flow: request a presigned URL from the API, then PUT coupon.json
+# directly to S3 with that URL.
+curl -s "http://localhost:4566/restapis/${API_ID}/local/_user_request_/coupons/import_presigned_url" \
+  -o Part4/part4_api_response.json
+cat Part4/part4_api_response.json
+
+UPLOAD_URL=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["upload_url"])' Part4/part4_api_response.json)
+
+curl -i -X PUT "$UPLOAD_URL" \
+  -H 'Content-Type: application/json' \
+  --data-binary @Part4/coupon.json
+
+# Verify the uploaded object landed in the bucket.
+aws s3api list-objects-v2 \
+  --bucket coupons \
+  --endpoint-url http://localhost:4566 \
+  --region us-east-1
+
+aws s3api get-object \
+  --bucket coupons \
+  --key coupon.json \
+  Part4/part4_downloaded_coupon.json \
+  --endpoint-url http://localhost:4566 \
+  --region us-east-1
+
+diff Part4/coupon.json Part4/part4_downloaded_coupon.json && echo "coupon.json uploaded successfully"
+
+newman run Part4/coupons_newman.json --env-var "api_id=$API_ID"
+
+# Unit tests:
+python3 -m unittest Part4/part4_unit_test.py
