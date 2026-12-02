@@ -1,0 +1,1 @@
+{"statusCode": 200, "headers": {"Content-Type": "application/json"}, "body": "{\"message_id\": \"61ee0160-e172-415c-bb81-8d92a33933ad\", \"topic_arn\": \"arn:aws:sns:us-east-1:000000000000:coupons\", \"coupon_id\": \"coupon-300\", \"message\": \"A new coupon is available\"}"}

@@ -1,0 +1,16 @@
+[
+  {
+    "id": "coupon-301",
+    "provider_id": "provider-1",
+    "campaign_id": "campaign-2026-winter",
+    "name": "Winter warm-up",
+    "description": "Save 20% on winter outerwear."
+  },
+  {
+    "id": "coupon-302",
+    "provider_id": "provider-2",
+    "campaign_id": "campaign-2026-holiday",
+    "name": "Holiday gift card bonus",
+    "description": "Get a $10 bonus card with every $50 gift card."
+  }
+]

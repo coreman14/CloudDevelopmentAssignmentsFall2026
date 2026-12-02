@@ -1,0 +1,37 @@
+{
+  "Version": "2012-10-17",
+  "Id": "coupons_topic_email_only",
+  "Statement": [
+    {
+      "Sid": "AllowAccountTopicAccess",
+      "Effect": "Allow",
+      "Principal": {
+        "AWS": "arn:aws:iam::000000000000:root"
+      },
+      "Action": [
+        "sns:Publish",
+        "sns:Subscribe",
+        "sns:Receive",
+        "sns:GetTopicAttributes",
+        "sns:SetTopicAttributes",
+        "sns:ListSubscriptionsByTopic"
+      ],
+      "Resource": "arn:aws:sns:us-east-1:000000000000:coupons"
+    },
+    {
+      "Sid": "DenyNonEmailProtocols",
+      "Effect": "Deny",
+      "Principal": "*",
+      "Action": [
+        "sns:Subscribe",
+        "sns:Receive"
+      ],
+      "Resource": "arn:aws:sns:us-east-1:000000000000:coupons",
+      "Condition": {
+        "StringNotEquals": {
+          "sns:Protocol": "email"
+        }
+      }
+    }
+  ]
+}

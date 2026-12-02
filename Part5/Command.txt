@@ -1,0 +1,248 @@
+lstk start
+
+export AWS_REGION=us-east-1
+export AWS_ACCESS_KEY_ID=test
+export AWS_SECRET_ACCESS_KEY=test
+
+# Kinesis data stream with 5 shards.
+aws kinesis create-stream \
+  --stream-name coupons \
+  --shard-count 5 \
+  --endpoint-url http://localhost:4566 \
+  --region us-east-1
+
+aws kinesis wait stream-exists \
+  --stream-name coupons \
+  --endpoint-url http://localhost:4566 \
+  --region us-east-1
+
+aws kinesis describe-stream-summary \
+  --stream-name coupons \
+  --endpoint-url http://localhost:4566 \
+  --region us-east-1
+
+# SNS topic.
+TOPIC_ARN=$(aws sns create-topic \
+  --name coupons \
+  --query TopicArn \
+  --output text \
+  --endpoint-url http://localhost:4566 \
+  --region us-east-1)
+echo "Using coupons topic: $TOPIC_ARN"
+
+aws sns set-topic-attributes \
+  --topic-arn "$TOPIC_ARN" \
+  --attribute-name Policy \
+  --attribute-value file://Part5/part5_sns_topic_policy.json \
+  --endpoint-url http://localhost:4566 \
+  --region us-east-1
+
+aws sns get-topic-attributes \
+  --topic-arn "$TOPIC_ARN" \
+  --endpoint-url http://localhost:4566 \
+  --region us-east-1
+
+aws sns subscribe \
+  --topic-arn "$TOPIC_ARN" \
+  --protocol email \
+  --notification-endpoint coupons-subscriber@example.com \
+  --endpoint-url http://localhost:4566 \
+  --region us-east-1
+
+aws sns list-subscriptions-by-topic \
+  --topic-arn "$TOPIC_ARN" \
+  --endpoint-url http://localhost:4566 \
+  --region us-east-1
+
+aws iam put-role-policy \
+  --role-name coupons_lambda_role \
+  --policy-name coupons_kinesis_sns_publish \
+  --policy-document file://Part5/part5_kinesis_sns_policy.json \
+  --endpoint-url http://localhost:4566 \
+  --region us-east-1
+
+# Package each Lambda handler in the archive root.
+rm -f Part5/coupons_event_publisher.zip Part5/coupons_notification_sender.zip
+zip -j Part5/coupons_event_publisher.zip Part5/coupons_event_publisher.py
+zip -j Part5/coupons_notification_sender.zip Part5/coupons_notification_sender.py
+
+aws lambda create-function \
+  --function-name coupons_event_publisher \
+  --runtime python3.12 \
+  --handler coupons_event_publisher.lambda_handler \
+  --role arn:aws:iam::000000000000:role/coupons_lambda_role \
+  --zip-file fileb://Part5/coupons_event_publisher.zip \
+  --environment 'Variables={KINESIS_STREAM_NAME=coupons,KINESIS_ENDPOINT_URL=http://localhost.localstack.cloud:4566}' \
+  --endpoint-url http://localhost:4566 \
+  --region us-east-1
+
+aws lambda create-function \
+  --function-name coupons_notification_sender \
+  --runtime python3.12 \
+  --handler coupons_notification_sender.lambda_handler \
+  --role arn:aws:iam::000000000000:role/coupons_lambda_role \
+  --zip-file fileb://Part5/coupons_notification_sender.zip \
+  --environment "Variables={SNS_TOPIC_ARN=${TOPIC_ARN},SNS_ENDPOINT_URL=http://localhost.localstack.cloud:4566}" \
+  --endpoint-url http://localhost:4566 \
+  --region us-east-1
+
+aws lambda wait function-active-v2 \
+  --function-name coupons_event_publisher \
+  --endpoint-url http://localhost:4566 \
+  --region us-east-1
+
+aws lambda wait function-active-v2 \
+  --function-name coupons_notification_sender \
+  --endpoint-url http://localhost:4566 \
+  --region us-east-1
+
+aws lambda invoke \
+  --function-name coupons_event_publisher \
+  --payload '{"body":"{\"id\":\"coupon-300\",\"name\":\"Direct invoke coupon\",\"description\":\"Published without the API.\"}"}' \
+  --cli-binary-format raw-in-base64-out \
+  Part5/part5_event_publisher_response.json \
+  --endpoint-url http://localhost:4566 \
+  --region us-east-1
+cat Part5/part5_event_publisher_response.json; echo
+
+aws lambda invoke \
+  --function-name coupons_notification_sender \
+  --payload '{"body":"{\"coupon_id\":\"coupon-300\",\"message\":\"A new coupon is available\"}"}' \
+  --cli-binary-format raw-in-base64-out \
+  Part5/part5_notification_sender_response.json \
+  --endpoint-url http://localhost:4566 \
+  --region us-east-1
+cat Part5/part5_notification_sender_response.json; echo
+
+API_IDS=$(aws apigateway get-rest-apis --query "items[?name=='coupons_api'].id" --output text --endpoint-url http://localhost:4566 --region us-east-1)
+for CANDIDATE_ID in $API_IDS; do
+  COUPONS_PATH=$(aws apigateway get-resources --rest-api-id "$CANDIDATE_ID" --query "items[?path=='/coupons'].path | [0]" --output text --endpoint-url http://localhost:4566 --region us-east-1)
+  if [ "$COUPONS_PATH" = "/coupons" ]; then API_ID=$CANDIDATE_ID; fi
+done
+echo "Using coupons_api: $API_ID"
+
+COUPONS_RESOURCE_ID=$(aws apigateway get-resources \
+  --rest-api-id "$API_ID" \
+  --query "items[?path=='/coupons'].id | [0]" \
+  --output text \
+  --endpoint-url http://localhost:4566 \
+  --region us-east-1)
+
+EVENT_PUBLISHER_RESOURCE_ID=$(aws apigateway create-resource \
+  --rest-api-id "$API_ID" \
+  --parent-id "$COUPONS_RESOURCE_ID" \
+  --path-part event_publisher \
+  --query id \
+  --output text \
+  --endpoint-url http://localhost:4566 \
+  --region us-east-1)
+
+NOTIFICATION_SENDER_RESOURCE_ID=$(aws apigateway create-resource \
+  --rest-api-id "$API_ID" \
+  --parent-id "$COUPONS_RESOURCE_ID" \
+  --path-part notification_sender \
+  --query id \
+  --output text \
+  --endpoint-url http://localhost:4566 \
+  --region us-east-1)
+
+aws apigateway put-method \
+  --rest-api-id "$API_ID" \
+  --resource-id "$EVENT_PUBLISHER_RESOURCE_ID" \
+  --http-method POST \
+  --authorization-type NONE \
+  --endpoint-url http://localhost:4566 \
+  --region us-east-1
+
+aws apigateway put-integration \
+  --rest-api-id "$API_ID" \
+  --resource-id "$EVENT_PUBLISHER_RESOURCE_ID" \
+  --http-method POST \
+  --type AWS_PROXY \
+  --integration-http-method POST \
+  --uri arn:aws:apigateway:us-east-1:lambda:path/2015-03-31/functions/arn:aws:lambda:us-east-1:000000000000:function:coupons_event_publisher/invocations \
+  --endpoint-url http://localhost:4566 \
+  --region us-east-1
+
+aws lambda add-permission \
+  --function-name coupons_event_publisher \
+  --statement-id apigateway-coupons-event-publisher \
+  --action lambda:InvokeFunction \
+  --principal apigateway.amazonaws.com \
+  --source-arn "arn:aws:execute-api:us-east-1:000000000000:${API_ID}/*/POST/coupons/event_publisher" \
+  --endpoint-url http://localhost:4566 \
+  --region us-east-1
+
+aws apigateway put-method \
+  --rest-api-id "$API_ID" \
+  --resource-id "$NOTIFICATION_SENDER_RESOURCE_ID" \
+  --http-method POST \
+  --authorization-type NONE \
+  --endpoint-url http://localhost:4566 \
+  --region us-east-1
+
+aws apigateway put-integration \
+  --rest-api-id "$API_ID" \
+  --resource-id "$NOTIFICATION_SENDER_RESOURCE_ID" \
+  --http-method POST \
+  --type AWS_PROXY \
+  --integration-http-method POST \
+  --uri arn:aws:apigateway:us-east-1:lambda:path/2015-03-31/functions/arn:aws:lambda:us-east-1:000000000000:function:coupons_notification_sender/invocations \
+  --endpoint-url http://localhost:4566 \
+  --region us-east-1
+
+aws lambda add-permission \
+  --function-name coupons_notification_sender \
+  --statement-id apigateway-coupons-notification-sender \
+  --action lambda:InvokeFunction \
+  --principal apigateway.amazonaws.com \
+  --source-arn "arn:aws:execute-api:us-east-1:000000000000:${API_ID}/*/POST/coupons/notification_sender" \
+  --endpoint-url http://localhost:4566 \
+  --region us-east-1
+
+aws apigateway create-deployment \
+  --rest-api-id "$API_ID" \
+  --stage-name local \
+  --endpoint-url http://localhost:4566 \
+  --region us-east-1
+
+# Test the deployed endpoints.
+curl -s -X POST \
+  "http://localhost:4566/restapis/${API_ID}/local/_user_request_/coupons/event_publisher" \
+  -H 'Content-Type: application/json' \
+  --data-binary @Part5/coupon_event.json \
+  -o Part5/part5_api_event_response.json
+cat Part5/part5_api_event_response.json; echo
+
+curl -s -X POST \
+  "http://localhost:4566/restapis/${API_ID}/local/_user_request_/coupons/notification_sender" \
+  -H 'Content-Type: application/json' \
+  --data-binary @Part5/coupon_notification.json \
+  -o Part5/part5_api_notification_response.json
+cat Part5/part5_api_notification_response.json; echo
+
+# Read back every record on each of the 5 shards. Records are spread across
+# shards by their partition key (the coupon id).
+for SHARD_ID in $(aws kinesis list-shards --stream-name coupons --query 'Shards[].ShardId' --output text --endpoint-url http://localhost:4566 --region us-east-1); do
+  echo "== $SHARD_ID =="
+  SHARD_ITERATOR=$(aws kinesis get-shard-iterator \
+    --stream-name coupons \
+    --shard-id "$SHARD_ID" \
+    --shard-iterator-type TRIM_HORIZON \
+    --query ShardIterator \
+    --output text \
+    --endpoint-url http://localhost:4566 \
+    --region us-east-1)
+  for RECORD_DATA in $(aws kinesis get-records --shard-iterator "$SHARD_ITERATOR" --query 'Records[].Data' --output text --endpoint-url http://localhost:4566 --region us-east-1); do
+    echo "$RECORD_DATA" | base64 --decode; echo
+  done
+done
+
+# LocalStack delivers email notifications through its SES mailbox; show the
+# "A new coupon is available" emails sent to coupons-subscriber@example.com.
+curl -s "http://localhost:4566/_aws/ses/" | python3 -m json.tool
+
+newman run Part5/coupons_newman.json --env-var "api_id=$API_ID"
+
+# Unit tests:
+python3 -m unittest Part5/part5_unit_test.py

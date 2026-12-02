@@ -1,0 +1,1 @@
+{"statusCode": 200, "headers": {"Content-Type": "application/json"}, "body": "{\"stream\": \"coupons\", \"published_count\": 1, \"failed_count\": 0, \"records\": [{\"id\": \"coupon-300\", \"shard_id\": \"shardId-000000000000\", \"sequence_number\": \"49680753386855095563422789651292263984669153001406988290\"}]}"}

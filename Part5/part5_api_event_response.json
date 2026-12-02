@@ -1,0 +1,1 @@
+{"stream": "coupons", "published_count": 2, "failed_count": 0, "records": [{"id": "coupon-301", "shard_id": "shardId-000000000000", "sequence_number": "49680753386855095563422789651293472910488777320027914242"}, {"id": "coupon-302", "shard_id": "shardId-000000000003", "sequence_number": "49680753386921997799018381520716871139487107775371149362"}]}

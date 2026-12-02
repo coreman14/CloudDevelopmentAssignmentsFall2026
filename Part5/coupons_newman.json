@@ -1,0 +1,158 @@
+{
+  "info": {
+    "name": "Part 5 - Coupons Events and Notifications",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "item": [
+    {
+      "name": "POST /coupons/event_publisher - list of coupons",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "[\n  {\n    \"id\": \"coupon-401\",\n    \"provider_id\": \"provider-1\",\n    \"campaign_id\": \"campaign-2026-winter\",\n    \"name\": \"Snow day deal\",\n    \"description\": \"Save 10% on snow gear.\"\n  },\n  {\n    \"id\": \"coupon-402\",\n    \"provider_id\": \"provider-3\",\n    \"campaign_id\": \"campaign-2026-winter\",\n    \"name\": \"Hot drinks\",\n    \"description\": \"Buy one hot drink, get one free.\"\n  }\n]\n"
+        },
+        "url": "{{baseUrl}}/coupons/event_publisher"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('publishing coupons returns HTTP 200', function () { pm.response.to.have.status(200); });",
+              "pm.test('both coupons were written to the coupons stream', function () { const body = pm.response.json(); pm.expect(body.stream).to.eql('coupons'); pm.expect(body.published_count).to.eql(2); pm.expect(body.failed_count).to.eql(0); pm.expect(body.records.map(r => r.id)).to.eql(['coupon-401', 'coupon-402']); body.records.forEach(r => { pm.expect(r.shard_id).to.match(/^shardId-/); pm.expect(r.sequence_number).to.be.a('string'); }); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "POST /coupons/event_publisher - single coupon",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"id\":\"coupon-403\",\"provider_id\":\"provider-2\",\"name\":\"New year sale\",\"description\":\"Save 25% storewide.\"}"
+        },
+        "url": "{{baseUrl}}/coupons/event_publisher"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('publishing one coupon returns HTTP 200', function () { pm.response.to.have.status(200); });",
+              "pm.test('one record was written', function () { const body = pm.response.json(); pm.expect(body.published_count).to.eql(1); pm.expect(body.records[0].id).to.eql('coupon-403'); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "POST /coupons/event_publisher - coupon without id",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"name\":\"Missing id\"}"
+        },
+        "url": "{{baseUrl}}/coupons/event_publisher"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('coupon without id returns HTTP 400', function () { pm.response.to.have.status(400); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "POST /coupons/notification_sender",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"coupon_id\":\"coupon-401\",\"message\":\"A new coupon is available\"}"
+        },
+        "url": "{{baseUrl}}/coupons/notification_sender"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('sending a notification returns HTTP 200', function () { pm.response.to.have.status(200); });",
+              "pm.test('notification was published to the coupons topic', function () { const body = pm.response.json(); pm.expect(body.message_id).to.be.a('string'); pm.expect(body.topic_arn).to.eql('arn:aws:sns:us-east-1:000000000000:coupons'); pm.expect(body.coupon_id).to.eql('coupon-401'); pm.expect(body.message).to.eql('A new coupon is available'); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "POST /coupons/notification_sender - missing coupon_id",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"message\":\"A new coupon is available\"}"
+        },
+        "url": "{{baseUrl}}/coupons/notification_sender"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('notification without coupon_id returns HTTP 400', function () { pm.response.to.have.status(400); });"
+            ]
+          }
+        }
+      ]
+    }
+  ],
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:4566/restapis/{{api_id}}/local/_user_request_",
+      "type": "string"
+    }
+  ]
+}
